@@ -1,0 +1,36 @@
+# Keep every non-archived teknikqa repo squash-merge only (merge commits and rebase merges off).
+# GitHub has no account-wide default for new repos, so this re-applies it daily to new and unarchived repos.
+# Archived repos are read-only and skipped until they are unarchived.
+name: Squash-only merges
+
+on:
+  schedule:
+    - cron: "17 23 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # keepalive below
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Make repos squash-only
+        env:
+          # Fine-grained PAT: all repositories, Administration read/write
+          GH_TOKEN: ${{ secrets.SQUASH_ONLY_TOKEN }}
+        run: |
+          set -euo pipefail
+          repos=$(gh repo list teknikqa --no-archived --limit 1000 \
+            --json name,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed \
+            --jq '.[] | select(.squashMergeAllowed != true or .mergeCommitAllowed or .rebaseMergeAllowed) | .name')
+          for r in $repos; do
+            gh api -X PATCH "repos/teknikqa/$r" -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false >/dev/null
+            echo "squash-only: teknikqa/$r"
+          done
+
+      # GitHub disables scheduled workflows after 60 days without repo activity; re-enabling resets that timer.
+      - name: Keepalive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/squash-only.yml/enable"
